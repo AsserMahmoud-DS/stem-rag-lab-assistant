@@ -1,20 +1,23 @@
 """LightRAG graph store — reads persisted LightRAG artifacts (NO lightrag-hku import).
 
-Reads graphml + kv_store JSONs from ``lightrag_data/`` directly via ``networkx``
-and ``json``.  Implements the same interface as ``index/graph_store.py:GraphStore``
-so that ``lightrag_hybrid.py`` is policy-identical to ``hybrid_graph.py`` except
-for graph source and the Conservative-A relation expansion.
+Reads GraphML and KV JSONs from ``lightrag_data/`` directly via ``networkx``
+and ``json``. Preserves the legacy graph interface and lazily reads persisted
+entity/relation vectors for v2's relevance-ranked expansion.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
 import re
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
 import networkx
+import numpy as np
 
 from stem_rag_lab_assistant.config import LIGHTRAG_WORKING_DIR, get_config
 
@@ -49,6 +52,9 @@ class LightRAGGraphStore:
         self._relation_keys: dict[str, set[str]] = {}
         self._relation_chunks: dict[str, set[str]] = {}
         self._edges: list[tuple[str, str, dict[str, Any]]] = []
+        self._entity_vectors: dict[str, np.ndarray] | None = None
+        self._relation_vectors: dict[tuple[str, str], np.ndarray] | None = None
+        self._vector_dim: int | None = None
 
         self._load_graphml()
         self._load_entity_chunks()
@@ -135,6 +141,118 @@ class LightRAGGraphStore:
     # ------------------------------------------------------------------
     # Query interface  (compatible with index/graph_store.py:GraphStore)
     # ------------------------------------------------------------------
+
+    def _load_vectors(
+        self, filename: str, embedding_dim: int,
+    ) -> tuple[list[dict[str, Any]], np.ndarray]:
+        """Decode and normalize a persisted NanoVectorDB matrix without writes."""
+        path = self._working_dir / filename
+        with path.open(encoding="utf-8") as f:
+            data = json.load(f)
+        records = data.get("data")
+        if data.get("embedding_dim") != embedding_dim or not isinstance(records, list):
+            raise ValueError(f"Invalid embedding dimension or records in {path}")
+        try:
+            matrix = np.frombuffer(
+                base64.b64decode(data["matrix"], validate=True), dtype=np.float32,
+            ).reshape(len(records), embedding_dim).copy()
+        except (KeyError, TypeError, ValueError, binascii.Error) as exc:
+            raise ValueError(f"Invalid embedding matrix in {path}") from exc
+        if not np.isfinite(matrix).all():
+            raise ValueError(f"Non-finite embeddings in {path}")
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        if not np.isfinite(norms).all() or np.any(norms == 0):
+            raise ValueError(f"Invalid embedding norms in {path}")
+        matrix /= norms
+        matrix.flags.writeable = False
+        return records, matrix
+
+    def validate_embeddings(self, embedding_dim: int) -> None:
+        """Load v2's graph vectors once and require complete graph/mapping coverage.
+
+        Legacy graph queries do not load or depend on these vector artifacts.
+        """
+        if self._vector_dim is not None:
+            if self._vector_dim != embedding_dim:
+                raise ValueError("Query embedding dimension differs from cached graph vectors")
+            return
+        for filename in ("kv_store_entity_chunks.json", "kv_store_relation_chunks.json"):
+            if not (self._working_dir / filename).is_file():
+                raise FileNotFoundError(f"Required v2 graph mapping not found: {filename}")
+
+        entity_records, entity_matrix = self._load_vectors("vdb_entities.json", embedding_dim)
+        relation_records, relation_matrix = self._load_vectors("vdb_relationships.json", embedding_dim)
+        try:
+            entity_vectors = {
+                record["entity_name"]: entity_matrix[i]
+                for i, record in enumerate(entity_records)
+            }
+            relation_vectors = {
+                tuple(sorted((record["src_id"], record["tgt_id"]))): relation_matrix[i]
+                for i, record in enumerate(relation_records)
+            }
+        except (KeyError, TypeError) as exc:
+            raise ValueError("Invalid entity/relation identifiers in graph vectors") from exc
+        graph_relations = {tuple(sorted((src, dst))) for src, dst, _ in self._edges}
+        if len(entity_vectors) != len(entity_records) or set(entity_vectors) != set(self._entity_nodes):
+            raise ValueError("Entity vectors do not match the graph's unique entity IDs")
+        if len(relation_vectors) != len(relation_records) or set(relation_vectors) != graph_relations:
+            raise ValueError("Relation vectors do not match the graph's unique edges")
+        mapped_entities = set().union(*self._chunk_to_entities.values())
+        if mapped_entities != set(self._entity_nodes):
+            raise ValueError("Entity chunk mapping does not match the graph's entities")
+        mapped_relations: set[tuple[str, str]] = set()
+        for key in self._relation_chunks:
+            if "<SEP>" not in key:
+                raise ValueError(f"Invalid relation chunk mapping key: {key}")
+            mapped_relations.add(tuple(sorted(key.split("<SEP>", 1))))
+        if mapped_relations != graph_relations:
+            raise ValueError("Relation chunk mapping does not match the graph's edges")
+
+        self._entity_vectors = entity_vectors
+        self._relation_vectors = relation_vectors
+        self._vector_dim = embedding_dim
+
+    def _query_vector(self, query_embedding: Sequence[float]) -> np.ndarray:
+        """Validate and normalize a query while leaving its supplied values intact."""
+        vector = np.asarray(query_embedding, dtype=np.float32)
+        if vector.ndim != 1 or not np.isfinite(vector).all():
+            raise ValueError("Query embedding must be a finite one-dimensional vector")
+        self.validate_embeddings(vector.size)
+        norm = np.linalg.norm(vector)
+        if not np.isfinite(norm) or norm == 0:
+            raise ValueError("Query embedding must have a finite, nonzero norm")
+        return vector / norm
+
+    def score_entities(
+        self, query_embedding: Sequence[float], names: Iterable[str],
+    ) -> dict[str, float]:
+        """Cosine-score only the supplied eligible entities, without global search."""
+        query = self._query_vector(query_embedding)
+        assert self._entity_vectors is not None
+        return {name: float(self._entity_vectors[name] @ query) for name in sorted(set(names))}
+
+    def score_relations(
+        self, query_embedding: Sequence[float], pairs: Iterable[tuple[str, str]],
+    ) -> dict[tuple[str, str], float]:
+        """Cosine-score supplied edges by canonical undirected endpoint IDs."""
+        query = self._query_vector(query_embedding)
+        assert self._relation_vectors is not None
+        keys = sorted({tuple(sorted(pair)) for pair in pairs})
+        return {key: float(self._relation_vectors[key] @ query) for key in keys}
+
+    def get_neighbours(self, name: str) -> list[str]:
+        """Return all adjacent entity IDs, uncapped and deterministically ordered."""
+        return sorted(self._adjacency.get(name, set()))
+
+    def get_source_chunks(self, name: str) -> list[str]:
+        """Return normalized provenance IDs for one entity, without selecting them."""
+        node = self._entity_nodes[name]
+        return sorted({
+            _normalize_chunk_id(cid)
+            for cid in node.get("source_id", "").split("<SEP>")
+            if cid.strip()
+        })
 
     def get_entities_for_chunks(
         self, chunk_ids: list[str],

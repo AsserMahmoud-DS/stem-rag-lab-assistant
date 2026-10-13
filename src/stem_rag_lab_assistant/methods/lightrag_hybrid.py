@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 from llama_index.core.llms import ChatMessage
+from llama_index.core.schema import QueryBundle
 
 from stem_rag_lab_assistant.config import get_config
 from stem_rag_lab_assistant.generation.groq_client import get_answer_llm
@@ -24,7 +25,7 @@ from stem_rag_lab_assistant.generation.prompts import (
     ANSWER_SYSTEM_PROMPT,
     ANSWER_USER_TEMPLATE,
 )
-from stem_rag_lab_assistant.index.bm25_store import get_bm25_retriever
+from stem_rag_lab_assistant.index.bm25_store import get_bm25_retriever_at
 from stem_rag_lab_assistant.index.fusion import RRFRetriever
 from stem_rag_lab_assistant.index.graph_store import load_chunk_texts
 from stem_rag_lab_assistant.index.vector_store import VectorRetriever
@@ -235,7 +236,7 @@ def _get_lh_v2_seed_retriever() -> RRFRetriever:
         get_vector_store(), get_embed_model(), top_k=_CFG.vector_top_k,
     )
     _LH_V2_SEED_RETRIEVER = RRFRetriever(
-        [vector_retriever, get_bm25_retriever()],
+        [vector_retriever, get_bm25_retriever_at(_CFG.bm25_top_k)],
         similarity_top_k=_CFG.lh_seed_k,
         num_queries=1,
         mode="reciprocal_rerank",
@@ -246,28 +247,27 @@ def _get_lh_v2_seed_retriever() -> RRFRetriever:
     return _LH_V2_SEED_RETRIEVER
 
 
-def _cosine_pool_rank(query: str, chunk_ids: list[str], cap: int) -> list[str]:
-    """Rank pool chunk ids by cosine(query, chunk embedding); keep top *cap*.
-
-    Cheap pre-CE bounding (in-memory embeddings, no disk I/O) so the
-    cross-encoder only scores plausible candidates.
-    """
-    q = np.asarray(get_embed_model().get_query_embedding(query), dtype=np.float32)
-    q /= np.linalg.norm(q) + 1e-9
+def _cosine_pool_rank(
+    query_vector: np.ndarray,
+    chunk_ids: list[str],
+    cap: int,
+    score_cache: dict[str, float],
+) -> list[str]:
+    """Rank chunks against a normalized query, caching scores within its invocation."""
     emb = get_vector_store()._data.embedding_dict
-
-    scored: list[tuple[str, float]] = []
-    for cid in chunk_ids:
-        vec = emb.get(cid)
-        if vec is None:
-            scored.append((cid, -1.0))
+    for cid in sorted(set(chunk_ids)):
+        if cid in score_cache:
             continue
-        v = np.asarray(vec, dtype=np.float32)
-        v /= np.linalg.norm(v) + 1e-9
-        scored.append((cid, float(v @ q)))
-
-    scored.sort(key=lambda x: x[1], reverse=True)
-    return [cid for cid, _ in scored[:cap]]
+        if cid not in emb:
+            raise ValueError(f"Graph evidence has no chunk embedding: {cid}")
+        vector = np.asarray(emb[cid], dtype=np.float32)
+        if vector.shape != query_vector.shape or not np.isfinite(vector).all():
+            raise ValueError(f"Invalid chunk embedding: {cid}")
+        norm = np.linalg.norm(vector)
+        if not np.isfinite(norm) or norm == 0:
+            raise ValueError(f"Invalid chunk embedding norm: {cid}")
+        score_cache[cid] = float((vector / norm) @ query_vector)
+    return sorted(set(chunk_ids), key=lambda cid: (-score_cache[cid], cid))[:cap]
 
 
 def lightrag_hybrid_v2_retrieve(query: str) -> dict[str, Any]:
@@ -276,9 +276,21 @@ def lightrag_hybrid_v2_retrieve(query: str) -> dict[str, Any]:
     """
     t0 = time.perf_counter()
     graph_store = get_lightrag_graph_store()
+    graph_store.validate_embeddings(_CFG.embedding_dim)
+    query_embedding = get_embed_model().get_query_embedding(query)
+    query_vector = np.asarray(query_embedding, dtype=np.float32)
+    if query_vector.shape != (_CFG.embedding_dim,) or not np.isfinite(query_vector).all():
+        raise ValueError("Query embedding has an invalid dimension or non-finite values")
+    query_norm = np.linalg.norm(query_vector)
+    if not np.isfinite(query_norm) or query_norm == 0:
+        raise ValueError("Query embedding must have a finite, nonzero norm")
+    query_vector = query_vector / query_norm
+    chunk_score_cache: dict[str, float] = {}
 
     # 1. Lexical/vector RRF seeds (the only retrieval-side "search").
-    nodes = _get_lh_v2_seed_retriever().retrieve(query)
+    nodes = _get_lh_v2_seed_retriever().retrieve(
+        QueryBundle(query_str=query, embedding=query_embedding),
+    )
     seed_chunks = [
         {
             "chunk_id": n.node.node_id,
@@ -290,28 +302,58 @@ def lightrag_hybrid_v2_retrieve(query: str) -> dict[str, Any]:
     ]
     seed_ids = [c["chunk_id"] for c in seed_chunks]
 
-    # 2. Seed chunks -> entities (lookup via stored chunk↔entity map), capped.
+    # 2. Rank seed-linked anchors before applying the exploration cap.
     seed_entities = graph_store.get_entities_for_chunks(seed_ids)
-    seed_entity_names = [e["name"] for e in seed_entities][: _CFG.lh_seed_entity_cap]
+    entity_scores = graph_store.score_entities(query_vector, (e["name"] for e in seed_entities))
+    seed_scores = {c["chunk_id"]: c["score"] or 0.0 for c in seed_chunks}
+    support_scores = {
+        e["name"]: sum(seed_scores.get(cid, 0.0) for cid in set(e["source_chunk_ids"]))
+        for e in seed_entities
+    }
+    seed_entity_names = sorted(
+        entity_scores,
+        key=lambda name: (-entity_scores[name], -support_scores[name], name),
+    )[: _CFG.lh_seed_entity_cap]
     nameset = set(seed_entity_names)
 
-    # 3. One-hop entity + relation expansion.
-    entity_neigh = graph_store.expand_one_hop(
-        nameset,
-        neighbour_cap=_CFG.lh_neighbour_cap,
-        entity_cap=_CFG.lh_seed_entity_cap,
-        chunk_cap_per_neighbour=_CFG.lh_neighbour_cap,
-    )
+    # 3. Capped supplementary neighbour evidence plus all incident relation evidence.
+    entity_neigh: set[str] = set()
+    for anchor in seed_entity_names:
+        neighbours = graph_store.get_neighbours(anchor)
+        neighbour_scores = graph_store.score_entities(query_vector, neighbours)
+        edge_scores = graph_store.score_relations(
+            query_vector, ((anchor, neighbour) for neighbour in neighbours),
+        )
+        ordered_neighbours = sorted(
+            neighbours,
+            key=lambda name: (
+                -edge_scores[tuple(sorted((anchor, name)))],
+                -neighbour_scores[name],
+                name,
+            ),
+        )[: _CFG.lh_neighbour_cap]
+        for neighbour in ordered_neighbours:
+            entity_neigh.update(_cosine_pool_rank(
+                query_vector,
+                graph_store.get_source_chunks(neighbour),
+                _CFG.lh_neighbour_cap,
+                chunk_score_cache,
+            ))
     relation_neigh = graph_store.expand_relations(nameset)
 
     # 4. Union + cosine pre-rank + pool cap.
     pool = {c for c in (set(seed_ids) | entity_neigh | relation_neigh) if c}
-    if len(pool) > _CFG.lh_pool_cap:
-        pool = set(_cosine_pool_rank(query, sorted(pool), _CFG.lh_pool_cap))
-
     texts = load_chunk_texts(pool)
+    invalid_ids = sorted(cid for cid in pool if cid not in texts or not texts[cid].strip())
+    if invalid_ids:
+        raise ValueError(f"Graph evidence has missing or empty chunk text: {invalid_ids}")
+    pool_ids = sorted(pool)
+    if len(pool_ids) > _CFG.lh_pool_cap:
+        pool_ids = _cosine_pool_rank(
+            query_vector, pool_ids, _CFG.lh_pool_cap, chunk_score_cache,
+        )
     pool_chunks = [
-        {"chunk_id": cid, "text": texts[cid]} for cid in pool if cid in texts
+        {"chunk_id": cid, "text": texts[cid]} for cid in pool_ids
     ]
 
     # 5. Full-pool cross-encoder rerank -> top-N (seeds may be dropped).
@@ -319,7 +361,7 @@ def lightrag_hybrid_v2_retrieve(query: str) -> dict[str, Any]:
     reranker = get_reranker()
     ranked = reranker.rerank(query, pool_chunks, top_n=_CFG.lh_topn)
     t_rank = time.perf_counter()
-    ranked_ids = {c["chunk_id"] for c in ranked}
+    ranked_ids = [c["chunk_id"] for c in ranked]
 
     # 6. Matched context: graph text describes the evidence actually returned —
     # entities behind the final top-N chunks (ordered by how many chunks they
@@ -337,11 +379,14 @@ def lightrag_hybrid_v2_retrieve(query: str) -> dict[str, Any]:
     elapsed = (time.perf_counter() - t0) * 1000
     logger.info(
         "LH-v2 retrieval: %d seeds + %d expanded -> pool %d -> CE kept %d "
+        "(%d/%d anchors selected) "
         "(%.0fms, graph_text=%d chars)",
         len(seed_chunks),
-        len(pool) - len(set(seed_ids) & pool),
+        len(set(pool_ids) - set(seed_ids)),
         len(pool_chunks),
         len(ranked),
+        len(seed_entity_names),
+        len(seed_entities),
         elapsed,
         len(graph_text),
     )
