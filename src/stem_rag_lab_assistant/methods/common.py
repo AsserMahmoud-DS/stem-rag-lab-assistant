@@ -121,6 +121,8 @@ def answer_usage(response: Any) -> tuple[int | None, int | None, int | None]:
 def budget_graph_text(
     entities: list[tuple[str, str]],
     relations: list[tuple[str, str, str]],
+    *,
+    skip_unfitting: bool = False,
 ) -> str:
     """Render token-budgeted ENTITIES / RELATIONS blocks (LightRAG-style).
 
@@ -129,6 +131,10 @@ def budget_graph_text(
     (entity/relation match native LightRAG's 6000/8000 defaults; the combined
     ``lh_max_graph_tokens`` is an extra safety net that stays inert while the
     per-part caps sum to it).
+
+    By default each block stops at the first description that does not fit.
+    V2 opts into skipping such entries so later complete descriptions can fill
+    the remaining budget. The estimator and combined-cap trimming stay shared.
     """
     cfg = get_config()
 
@@ -138,6 +144,8 @@ def budget_graph_text(
         line = f"- {name}: {desc}"
         t = approx_tokens(line)
         if used_e + t > cfg.lh_max_entity_tokens:
+            if skip_unfitting:
+                continue
             break
         ent_lines.append(line)
         used_e += t
@@ -148,6 +156,8 @@ def budget_graph_text(
         line = f"- {src} -> {dst}: {desc}"
         t = approx_tokens(line)
         if used_r + t > cfg.lh_max_relation_tokens:
+            if skip_unfitting:
+                continue
             break
         rel_lines.append(line)
         used_r += t

@@ -363,18 +363,27 @@ def lightrag_hybrid_v2_retrieve(query: str) -> dict[str, Any]:
     t_rank = time.perf_counter()
     ranked_ids = [c["chunk_id"] for c in ranked]
 
-    # 6. Matched context: graph text describes the evidence actually returned —
-    # entities behind the final top-N chunks (ordered by how many chunks they
-    # support) plus relations among those entities. Lookup/adjacency only.
+    # 6. Relevance-ordered graph text from the final CE evidence's entity set
+    # and induced relations; eligibility still uses lookup/adjacency only.
     graph_text = ""
     if _CFG.lh_include_graph_text:
         counts = graph_store.get_entity_names_for_chunks(
             [c["chunk_id"] for c in ranked]
         )
-        context_names = sorted(counts, key=lambda n: (-counts[n], n))
+        context_scores = graph_store.score_entities(query_vector, counts)
+        context_names = sorted(
+            counts, key=lambda name: (-context_scores[name], -counts[name], name),
+        )
         ents = graph_store.get_entity_descriptions(context_names)
         rels = graph_store.get_relations_among(context_names)
-        graph_text = budget_graph_text(ents, rels)
+        relation_scores = graph_store.score_relations(
+            query_vector, ((src, dst) for src, dst, _ in rels),
+        )
+        rels.sort(key=lambda rel: (
+            -relation_scores[tuple(sorted(rel[:2]))],
+            tuple(sorted(rel[:2])),
+        ))
+        graph_text = budget_graph_text(ents, rels, skip_unfitting=True)
 
     elapsed = (time.perf_counter() - t0) * 1000
     logger.info(
