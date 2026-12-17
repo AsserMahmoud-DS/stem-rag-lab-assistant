@@ -195,7 +195,7 @@ def _save_results(method: str, data: dict[str, Any]) -> None:
 
 
 def _rejudge(record: dict[str, Any], answer: str) -> None:
-    """Re-run the 4 TruLens feedbacks for a rescued answer and update scores."""
+    """Rejudge a rescued answer, retaining GT only for historical four-metric records."""
     from stem_rag_lab_assistant.evaluation.judge import (
         judge_answer_relevance,
         judge_context_relevance,
@@ -206,12 +206,15 @@ def _rejudge(record: dict[str, Any], answer: str) -> None:
     question = record["question"]
     context = record.get("context", "")
     golden = record.get("golden_answer", "")
-    record["scores"] = {
+    include_gt = "ground_truth_agreement" in record.get("scores", {})
+    scores = {
         "groundedness": judge_groundedness(context, answer),
         "answer_relevance": judge_answer_relevance(question, answer),
         "context_relevance": judge_context_relevance(question, context),
-        "ground_truth_agreement": judge_ground_truth_agreement(answer, golden),
     }
+    if include_gt:
+        scores["ground_truth_agreement"] = judge_ground_truth_agreement(answer, golden)
+    record["scores"] = scores
 
 
 def apply_fallback(

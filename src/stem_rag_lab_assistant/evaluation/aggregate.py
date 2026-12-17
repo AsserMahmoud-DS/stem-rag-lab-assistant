@@ -20,13 +20,13 @@ logger = logging.getLogger(__name__)
 _EVAL_DIR = Path(__file__).resolve().parent
 _COMPARISON_PATH = _EVAL_DIR / "comparison.json"
 
-# Evaluated set — hybrid_graph excluded (dormant; plans/roadmap.md §2.1).
-METHODS = ["naive", "hybrid", "lightrag", "lightrag_hybrid"]
+# Default aggregated set = the iter-2 parity comparison (mirrors
+# run_eval.METHOD_NAMES); the legacy methods stay aggregable via `methods=`.
+METHODS = ["naive_ce", "hybrid_ce", "lightrag_hybrid_v2", "lightrag_ce"]
 METRICS = (
     "groundedness",
     "answer_relevance",
     "context_relevance",
-    "ground_truth_agreement",
 )
 CATEGORIES = ("cross_document", "multi_hop", "same_document", "lookup", "paraphrase")
 _LATENCY_EXCLUDE_QIDS = {"Q001"}
@@ -62,14 +62,19 @@ def compute_comparison(
         "eval_date": datetime.now(timezone.utc).isoformat(),
         "schema_version": RESULTS_SCHEMA_VERSION,
         "config": config_snapshot(),
+        "corpus_hash": None,
+        "dataset_hash": None,
         "overall": {},
         "per_category": {},
     }
 
     all_by_cat: dict[str, dict[str, list[float]]] = {}
+    first_data: dict[str, Any] | None = None
 
     for method in methods:
         data = _load_results(method)
+        if first_data is None:
+            first_data = data
         results = data["results"]
 
         metric_means = _mean_metrics(results)
@@ -99,6 +104,37 @@ def compute_comparison(
             1 for fb in fallbacks if fb.get("used") and not fb.get("resolved")
         )
 
+        # Retrieval-side LLM cost (claim A): native LightRAG reports its
+        # keyword-extraction call; the LLM-free methods report 0.
+        eff = [r.get("efficiency") or {} for r in results]
+        metric_means["avg_retrieval_llm_calls"] = round(
+            sum(e.get("retrieval_llm_calls", 0) for e in eff) / len(results), 2
+        )
+        metric_means["avg_retrieval_prompt_tokens"] = round(
+            sum(e.get("retrieval_prompt_tokens", 0) for e in eff) / len(results), 1
+        )
+        metric_means["avg_retrieval_completion_tokens"] = round(
+            sum(e.get("retrieval_completion_tokens", 0) for e in eff) / len(results), 1
+        )
+        # Pre-CE candidate pool (parity claim evidence): mean over the records
+        # that carry it (legacy runs predate the instrumentation).
+        pre_ce = [
+            e["pre_ce_candidates"]
+            for e in eff
+            if e.get("pre_ce_candidates") is not None
+        ]
+        if pre_ce:
+            metric_means["avg_pre_ce_candidates"] = round(
+                sum(pre_ce) / len(pre_ce), 1
+            )
+
+        # Latency decomposition (mean over cells that carry it).
+        tim = [r.get("timing") or {} for r in results]
+        for key in ("retrieval_ms", "rerank_ms", "answer_ms"):
+            vals = [t[key] for t in tim if t.get(key) is not None]
+            if vals:
+                metric_means[f"avg_{key}"] = round(sum(vals) / len(vals), 1)
+
         comparison["overall"][method] = metric_means
 
         per_record_means: dict[str, list[float]] = {}
@@ -114,6 +150,10 @@ def compute_comparison(
             entry[method] = round(sum(vals) / max(1, len(vals)), 2)
         entry["best"] = max(entry, key=entry.get)
         comparison["per_category"][cat] = entry
+
+    if first_data is not None:
+        comparison["corpus_hash"] = first_data.get("corpus_hash")
+        comparison["dataset_hash"] = first_data.get("dataset_hash")
 
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(comparison, f, indent=2, ensure_ascii=False)

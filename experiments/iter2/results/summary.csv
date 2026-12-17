@@ -1,0 +1,5 @@
+method,questions,groundedness,answer_relevance,context_relevance,triad_mean,mean_pre_ce_candidates,mean_retrieval_llm_calls,mean_initial_method_latency_s_excl_q001
+naive_ce,100,0.689,0.973,0.890,0.851,28.00,0.00,3.35
+hybrid_ce,100,0.686,0.963,0.880,0.843,28.00,0.00,3.28
+lightrag_hybrid_v2,100,0.725,0.973,0.893,0.864,23.03,0.00,3.29
+lightrag_ce,100,0.722,0.977,0.887,0.862,82.43,1.00,8.06
