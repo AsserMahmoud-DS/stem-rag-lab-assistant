@@ -65,11 +65,11 @@ scores without retrieval, generation, or judge calls.
 
 The manifest records model and package versions, run settings, and hashes of
 protected inputs. Its `reports/system_report.md` checksum refers to the
-**pre-run** version under `archive_before_run/`; the **final** report at
-`reports/system_report.md` relative to the repository root has SHA-256
+**pre-run** version under `archive_before_run/`; the tracked
+[final report](reports/system_report.md) has SHA-256
 `ea3cd94f4864a724cf56dad1509cb94bd89a24ba574908469203aa5ed2cf0927`.
 
-Git records the code and this inventory, not the raw results, dataset,
-course PDFs, corpus, indices, or local final report. Those files are retained
+Git records the code, this inventory, and the final report, but not the raw
+results, dataset, course PDFs, corpus, or indices. Those files are retained
 locally; any distribution of the artifact bundle requires a separate access
 and sharing decision. Raw results include retrieved course text.

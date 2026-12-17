@@ -162,9 +162,8 @@ how much of the latency difference came from the keyword call.
 | lookup (10) | 0.926 | 0.931 | **0.959** | 0.914 |
 | paraphrase (10) | 0.884 | 0.877 | 0.937 | **0.973** |
 
-The full write-up is `reports/system_report.md` in the local study workspace,
-not in Git. The category results are exploratory and do not support a multi-hop
-advantage for v2.
+See the [system report](reports/system_report.md) for the full write-up. The
+category results are exploratory and do not support a multi-hop advantage for v2.
 
 ## Configuration
 
