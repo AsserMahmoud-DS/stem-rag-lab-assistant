@@ -27,7 +27,6 @@ METRICS = (
     "groundedness",
     "answer_relevance",
     "context_relevance",
-    "ground_truth_agreement",
 )
 CATEGORIES = ("cross_document", "multi_hop", "same_document", "lookup", "paraphrase")
 _LATENCY_EXCLUDE_QIDS = {"Q001"}

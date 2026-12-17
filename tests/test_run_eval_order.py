@@ -18,7 +18,6 @@ METRICS = (
     "groundedness",
     "answer_relevance",
     "context_relevance",
-    "ground_truth_agreement",
 )
 
 DATASET = [
@@ -30,7 +29,7 @@ DATASET = [
 def _record(qid: str) -> dict[str, Any]:
     return {
         "question_id": qid,
-        "scores": {k: {"score": 2.0} for k in METRICS},
+        "scores": {k: {"score": 0.5} for k in METRICS},
         "latency_ms": {"total_latency_ms": 0},
     }
 

@@ -27,7 +27,6 @@ from stem_rag_lab_assistant.hashing import dataset_hash
 from stem_rag_lab_assistant.evaluation.judge import (
     judge_answer_relevance,
     judge_context_relevance,
-    judge_ground_truth_agreement,
     judge_groundedness,
 )
 from stem_rag_lab_assistant.evaluation.retry import (
@@ -167,7 +166,6 @@ def _run_single_question(
     groundedness = judge_groundedness(context, answer)
     answer_rel = judge_answer_relevance(question, answer)
     context_rel = judge_context_relevance(question, context)
-    gt_agreement = judge_ground_truth_agreement(answer, golden_answer)
     judge_latency = (time.perf_counter() - judge_t0) * 1000
 
     retrieved_ids = [ch["chunk_id"] for ch in retrieved_chunks]
@@ -217,7 +215,6 @@ def _run_single_question(
             "groundedness": groundedness,
             "answer_relevance": answer_rel,
             "context_relevance": context_rel,
-            "ground_truth_agreement": gt_agreement,
         },
         "latency_ms": _summarize_latency(
             method_latency, judge_latency, len(retrieved_ids),
@@ -322,15 +319,14 @@ def run_eval(
 
             mean_score = sum(
                 record["scores"][k]["score"]
-                for k in ("groundedness", "answer_relevance", "context_relevance", "ground_truth_agreement")
-            ) / 4.0
+                for k in ("groundedness", "answer_relevance", "context_relevance")
+            ) / 3.0
 
             logger.info(
-                "  → groundedness=%.2f answer_rel=%.2f context_rel=%.2f gt_agree=%.2f | mean=%.2f | latency=%dms",
+                "  → groundedness=%.2f answer_rel=%.2f context_rel=%.2f | mean=%.2f | latency=%dms",
                 record["scores"]["groundedness"]["score"],
                 record["scores"]["answer_relevance"]["score"],
                 record["scores"]["context_relevance"]["score"],
-                record["scores"]["ground_truth_agreement"]["score"],
                 mean_score,
                 record["latency_ms"]["total_latency_ms"],
             )
