@@ -209,7 +209,9 @@ class VectorRetriever(BaseRetriever):
         self._top_k = top_k
 
     def _retrieve(self, query_bundle: QueryBundle) -> list[NodeWithScore]:
-        query_embedding = self._embed_model.get_query_embedding(query_bundle.query_str)
+        query_embedding = query_bundle.embedding
+        if query_embedding is None:
+            query_embedding = self._embed_model.get_query_embedding(query_bundle.query_str)
         results = retrieve(self._vector_store, query_embedding, top_k=self._top_k)
 
         nodes: list[NodeWithScore] = []

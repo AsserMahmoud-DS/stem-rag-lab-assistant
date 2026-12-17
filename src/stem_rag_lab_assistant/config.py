@@ -115,8 +115,10 @@ class RAGConfig:
     # RRF seed depth (unique chunks steered into the graph); also the fusion
     # top_k. This is the only retrieval-side "search" — no LLM keyword call.
     lh_seed_k: int = 10
-    # Max distinct entities pulled from the seed chunks to anchor expansion.
-    lh_seed_entity_cap: int = 12
+    # Relevance-ranked expansion anchors. At the default neighbour/source caps,
+    # 14 * 2 * 2 permits 56 supplementary selections (2 * lh_pool_cap).
+    # Incident-relation evidence is separate and shares the final pool cap.
+    lh_seed_entity_cap: int = 14
     # Neighbours enumerated per seed entity (and chunks taken per neighbour).
     lh_neighbour_cap: int = 2
     # Cap on the union of seed + expanded chunks handed to the cross-encoder
@@ -194,7 +196,7 @@ def _build_config() -> RAGConfig:
         graph_seed_entities_cap=_env_int("GRAPH_SEED_ENTITIES_CAP", 5),
         graph_max_expanded_chunks=_env_int("GRAPH_MAX_EXPANDED_CHUNKS", 10),
         lh_seed_k=_env_int("LH_SEED_K", 10),
-        lh_seed_entity_cap=_env_int("LH_SEED_ENTITY_CAP", 12),
+        lh_seed_entity_cap=_env_int("LH_SEED_ENTITY_CAP", 14),
         lh_neighbour_cap=_env_int("LH_NEIGHBOUR_CAP", 2),
         lh_pool_cap=_env_int("LH_POOL_CAP", 28),
         lh_topn=_env_int("LH_TOPN", 10),

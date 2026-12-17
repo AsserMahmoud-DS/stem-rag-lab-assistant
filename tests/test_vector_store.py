@@ -4,11 +4,27 @@ from __future__ import annotations
 
 import json
 
-from llama_index.core.schema import TextNode
+from llama_index.core.schema import QueryBundle, TextNode
 from llama_index.core.vector_stores import SimpleVectorStore
 
 from stem_rag_lab_assistant.index import vector_store as vs
 from stem_rag_lab_assistant.index.vector_store import retrieve
+
+
+def test_vector_retriever_reuses_bundle_embedding_and_keeps_legacy_fallback() -> None:
+    calls: list[str] = []
+
+    class Embedder:
+        def get_query_embedding(self, query: str) -> list[float]:
+            calls.append(query)
+            return [0.0, 1.0, 0.0]
+
+    retriever = vs.VectorRetriever(_make_store(), Embedder(), top_k=1)
+    supplied = QueryBundle(query_str="supplied", embedding=[1.0, 0.0, 0.0])
+    assert retriever.retrieve(supplied)[0].node.node_id == "doc::ch_00000"
+    assert calls == []
+    assert retriever.retrieve("legacy")[0].node.node_id == "doc::ch_00001"
+    assert calls == ["legacy"]
 
 
 def _make_store() -> SimpleVectorStore:

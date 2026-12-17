@@ -10,7 +10,9 @@ helpful_schemas/
 test_pgvector_smoke.py
 lightrag_data/
 lightrag_run/
-reports/
+reports/*
+!reports/system_report.md
+issues.md
 docs/*
 dataset/
 loaded_data/
