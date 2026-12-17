@@ -1,7 +1,7 @@
 # Dataflow — Iteration 2
 
 End-to-end flow from ECE PDFs → judged answers across the four
-budget-parity RAG methods reported for iter-2 (`reports/system_report.md`).
+RAG methods in the [Iteration 2 report](system_report.md).
 Cross-component links live in `docs/references.md`, not inline in code.
 
 > **Evaluated set (iter-2):** `naive_ce`, `hybrid_ce`, `lightrag_hybrid_v2`
@@ -57,8 +57,8 @@ Cross-component links live in `docs/references.md`, not inline in code.
   extraction *and* query-time keywords) runs on `lightrag_llm_model`
   (default `gpt-oss-20b`); `extraction_llm_model` only drives our own
   `graph.json`. A from-scratch rebuild therefore needs
-  `LIGHTRAG_LLM_MODEL=qwen/qwen3.8-27b` to reproduce the graph — see
-  `issues.md`.
+  `LIGHTRAG_LLM_MODEL=qwen/qwen3.8-27b` to use the same extraction model.
+  Use the frozen graph to reproduce the exact retrieval inputs.
 - Storage is local JSON + a persisted LlamaIndex-style vector store. No
   Postgres (pgvector is iter-4).
 - **Hybrid parsing backend:** `opendataloader-pdf-hybrid --port 5002
@@ -68,8 +68,8 @@ Cross-component links live in `docs/references.md`, not inline in code.
 ## 2. Query-time flow (per question, all four methods back-to-back)
 
 `evaluation/run_eval.py` iterates **question-major**: for each of the 100
-questions it runs all four methods in turn, so server-side latency drift hits
-every method equally.
+questions it runs all four methods in turn to reduce the effect of server-side
+latency drift. This does not guarantee identical conditions.
 
 ```
                     query (1 of 100 Qs)
@@ -163,7 +163,7 @@ The reported run scores **only the TruLens RAG triad**. The custom
 `ground_truth_agreement` feedback (answer vs golden answer) exists in
 `evaluation/judge.py` but is not part of the TruLens triad, so the run's
 patch removed it from judging and from the per-cell mean (3 metrics, not 4).
-The shipped `results_*.json` contain no ground-truth scores. Golden answers
+The archived `results_*.json` contain no ground-truth scores. Golden answers
 remain in `dataset.json` for future reference-based evaluation. Retrieval
 metrics (Recall@k / nDCG / MRR) are deferred to iter-3.
 
@@ -179,7 +179,7 @@ user-facing output in iter-2; images as a real feature are iter-3.
 
 ## 4. Design invariants
 
-- **Only the retrieved evidence varies.** Same answer prompt, answer model,
+- **Shared synthesis.** Same answer prompt, answer model,
   cross-encoder and final chunk budget across all four methods.
   `lightrag_ce` uses `only_need_context=True` so its context is answered by
   the shared prompt, not LightRAG's own synthesizer.
@@ -195,8 +195,8 @@ user-facing output in iter-2; images as a real feature are iter-3.
   (top-6 each) and fills the rest with graph neighbours. v2 also adds graph
   descriptions; `hybrid_ce` is chunks-only. `lightrag_hybrid_v2 − hybrid_ce`
   therefore compares "graph expansion + graph text" against "wider hybrid
-  retrieval" at equal pool/final budgets — it does **not** isolate
-  expansion's individual effect (see `reports/system_report.md` §8.2).
+  retrieval" at equal pool and final caps — it does **not** isolate
+  expansion's individual effect (see [the report](system_report.md), §8.2).
 - **Fusion keys on `chunk_id`.** `index/fusion.py:RRFRetriever` merges the
   same chunk across vector and BM25 (LlamaIndex's stock fusion keyed on a
   content+metadata hash and failed to merge them).
@@ -204,7 +204,10 @@ user-facing output in iter-2; images as a real feature are iter-3.
   not re-chunked/re-embedded; vector and BM25 stores rebuild only when the
   corpus hash changes. LightRAG dedups re-inserted chunk ids.
 
-## 5. Local artifacts
+## 5. Runtime artifact paths
+
+These paths describe the layout expected by the runner. See the [experiment
+README](README.md#local-evidence-and-restore) for the archived local copy.
 
 ```
 stem_rag_lab_assistant/

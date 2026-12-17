@@ -1,195 +1,27 @@
-# Hybrid+Graph RAG for Educational ECE Content
+# STEM RAG Lab Assistant
 
-A modular experiment harness for comparing retrieval-augmented generation (RAG)
-approaches on electrical and computer engineering (ECE) educational material,
-with focus on cross-document synthesis and graph-aware retrieval.
+An experiment harness for comparing retrieval-augmented generation (RAG)
+methods on electrical and computer engineering course material. It separates
+corpus processing, retrieval, answer synthesis, and evaluation so new methods
+can be compared against the same controls.
 
-**Iteration 2** evaluates **four methods** over **15 related ECE PDFs (408
-chunks)** and **100 questions**, scored with the TruLens RAG triad. See
-[SNAPSHOT.md](SNAPSHOT.md) for the frozen run, dataset, and result checksums.
+## Completed study
 
-## Architecture
+[Iteration 2: LightRAG-Hybrid](experiments/iter2/README.md) compares four
+retrieval methods over 15 PDFs and 100 questions. The experiment page includes
+its scorecard, report, dataflow, code provenance, and a text-free results export.
+You can verify the saved scores offline without model credentials or course data.
 
-```
-src/stem_rag_lab_assistant/
-├── config.py                   # Static paths + frozen RAGConfig dataclass
-├── corpus/                     # Loading, chunking, embedding, images
-│   ├── load.py                 # OpenDataLoader hybrid PDF parsing (+ --only-missing/--only)
-│   ├── chunking.py             # Element-tree chunk assembly (512 chars / 80 overlap)
-│   ├── ingest.py               # Incremental upsert by doc_id (content-hash skip + prune)
-│   ├── images.py               # images.json builder + chunk linkage
-│   └── embed.py                # bge-m3 dense embedding cache
-├── index/                      # Vector, BM25, graph, fusion, reranker
-│   ├── vector_store.py         # SimpleVectorStore hydration + query (corpus-hash freshness)
-│   ├── bm25_store.py           # rank_bm25 with disk persistence
-│   ├── fusion.py               # RRFRetriever — id-keyed reciprocal rank fusion
-│   ├── graph_store.py          # GraphStore over our graph.json (dormant path)
-│   ├── lightrag_graph_store.py # Read-only adapter over LightRAG's persisted graph
-│   └── reranker.py             # Cross-encoder (bge-reranker-v2-m3), batched
-├── methods/
-│   ├── naive.py                # naive_ce: vector top-28 → CE → 10
-│   ├── hybrid.py               # hybrid_ce: RRF top-28 → CE → 10
-│   ├── lightrag_hybrid.py      # lightrag_hybrid_v2 (contribution) + v1 (dormant)
-│   ├── lightrag_baseline.py    # lightrag_ce: native LightRAG + our CE (pinned)
-│   ├── hybrid_graph.py         # dormant (our own graph; excluded from the run)
-│   └── common.py               # attach_images(), shared context formatters, usage
-├── graph/                      # Our own entity/relation extraction (dormant path)
-└── evaluation/                 # TruLens triad judge + run/aggregate/fallback
-    ├── judge.py                # RAG triad over Groq (LiteLLM), 0–1
-    ├── run_eval.py             # Interleaved, resume-safe eval runner
-    ├── fallback.py             # Empty-answer capacity fallback
-    ├── aggregate.py            # results_*.json → comparison.json
-    └── sidecar.py              # runs_sidecar.jsonl logger
-```
+## Development
 
-## Setup
+Use Python 3.12 and `uv`; install the locked project environment with
+`uv sync --locked`. Start future work from `main` after the closeout lands.
 
-```bash
-uv sync
+- [Corpus processing](src/stem_rag_lab_assistant/corpus)
+- [Retrieval methods](src/stem_rag_lab_assistant/methods)
+- [Evaluation](src/stem_rag_lab_assistant/evaluation)
+- [Tests](tests)
 
-# Start the OpenDataLoader hybrid backend (required for corpus loading)
-opendataloader-pdf-hybrid --port 5002 --enrich-picture-description --enrich-formula &
-
-# Set the Groq API key (used by answer, judge, extraction)
-echo "GROQ_API_KEY=gsk_..." > .env
-
-# Corpus pipeline (incremental: only new/changed docs are re-parsed/re-embedded)
-uv run python -m stem_rag_lab_assistant.corpus.load --only-missing   # PDFs → loaded_data/
-uv run python -m stem_rag_lab_assistant.corpus.ingest                # → chunks.json
-uv run python -m stem_rag_lab_assistant.corpus.images                # → images.json
-uv run python -m stem_rag_lab_assistant.corpus.embed                 # bge-m3 embeddings
-```
-
-## Key Artifacts
-
-| File | Description |
-|------|-------------|
-| `chunks.json` | 408 chunks (15 docs) with embeddings, dict-keyed by `doc_id` for incremental ingest; carries `corpus_hash` |
-| `images.json` | 224 figures (222 linked) with `linked_chunk_id`; side payload, not merged into chunk text |
-| `graph.json` | Our own entity/relation graph — read only by the dormant `hybrid_graph` path |
-| `lightrag_data/` | Native LightRAG's graph + indices (2048 entities / 2811 relations) |
-| `dataset/questions_dataset/dataset.json` | 100 questions with golden answers; carries `corpus_hash` + `dataset_hash` |
-| `src/stem_rag_lab_assistant/evaluation/comparison.json` | Aggregated per-method and per-category scores (generated by `aggregate.py`) |
-
-## Methods Compared
-
-All four methods share the embedding model, answer model and prompt,
-cross-encoder, and a **maximum final budget of 10 chunks**. The two graph
-methods also provide entity and relation descriptions, so total context tokens
-are not matched. The three non-native methods cap their pre-rerank pool at 28;
-the native LightRAG baseline retains its own candidate policy.
-
-| Method | Retrieval | Cross-encoder | Retrieval LLM | Context |
-|--------|-----------|:---:|:---:|---------|
-| **naive_ce** | Vector top-28 | ✓ | 0 | chunks |
-| **hybrid_ce** | RRF(Vector ∪ BM25) top-28 | ✓ | 0 | chunks |
-| **lightrag_hybrid_v2** | RRF seeds → seed→entity lookup → 1-hop entity+relation expansion → pool cap 28 | ✓ | **0** | chunks + graph text |
-| **lightrag_ce** | Native LightRAG `mix` (graph + vector + keyword) | ✓ | **1** (keyword call) | chunks + graph text |
-
-**lightrag_hybrid_v2 (the contribution):** BM25 and vector results are fused by
-reciprocal rank fusion (RRF). Seed chunks reach entities through a lookup, then
-cosine-ranked anchors expand one hop over **LightRAG's own persisted graph**
-(read-only via `networkx`; no `lightrag-hku` runtime dependency on this path).
-The method caps the candidate pool at **28**, cross-encodes it, and returns up
-to 10 chunks with relevance-ordered graph descriptions and **no per-query
-keyword LLM call**.
-
-**lightrag_ce (baseline):** the pinned `lightrag-hku==1.5.4` pipeline, given our
-cross-encoder as its `rerank_model_func` and its chunk ids normalized; its
-keyword extraction runs on `openai/gpt-oss-20b`. It is a throwaway black box,
-imported in exactly one module (`methods/lightrag_baseline.py`).
-
-`hybrid_graph.py` (our own graph) is kept in code but **dormant** — excluded from
-the run/aggregation.
-
-> **Fairness note.** LlamaIndex's stock RRF fuses on a content+metadata hash and
-> silently shrank the candidate pool for our methods (vector and BM25 nodes carry
-> different metadata for the same chunk). We replaced it with an **id-keyed
-> `RRFRetriever`** (`index/fusion.py`) so a chunk occupies at most one candidate
-> slot and agreement between retrievers is rewarded.
-
-## Running Evaluation
-
-The runner commands below start or resume evaluations; do not use them to
-verify the snapshot. The aggregation command reads existing results and makes
-no model calls, but writes `comparison.json`.
-
-```bash
-# Full run: four methods × all questions, interleaved by question
-uv run python -m stem_rag_lab_assistant.evaluation.run_eval
-
-# A subset of methods (resume-safe; skips already-completed cells)
-uv run python -m stem_rag_lab_assistant.evaluation.run_eval naive_ce hybrid_ce
-
-# Recompute comparison.json from the frozen results (no LLM calls)
-uv run python -m stem_rag_lab_assistant.evaluation.aggregate
-```
-
-Results are saved incrementally to `src/stem_rag_lab_assistant/evaluation/results_{method}.json`.
-The runner stops cleanly on persistent rate limits and interleaves methods by
-question to reduce the effect of changes in server conditions over time.
-
-## Results
-
-Scores are the TruLens **0–1 triad** (`groundedness`, `answer_relevance`,
-`context_relevance`); the mean of the three is the headline. All four methods
-returned 10 chunks on every question in this run. The latency column reports
-the initial method attempt (excluding `Q001`, judging, and fallback attempts).
-
-| Method | Groundedness | Answer Rel. | Context Rel. | **Triad mean** | Mean pre-rerank pool | Retrieval LLM calls/query | Initial-attempt latency |
-|--------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| naive_ce | 0.689 | 0.973 | 0.890 | **0.851** | 28.00 | 0 | 3.35 s |
-| hybrid_ce | 0.686 | 0.963 | 0.880 | **0.843** | 28.00 | 0 | 3.28 s |
-| lightrag_hybrid_v2 | 0.725 | 0.973 | 0.893 | **0.864** | 23.03 | 0 | 3.29 s |
-| lightrag_ce | 0.722 | 0.977 | 0.887 | **0.862** | 82.43 | 1 | 8.06 s |
-
-LightRAG-Hybrid v2 and the configured native LightRAG baseline had similar
-observed means (paired difference about +0.002; unadjusted Wilcoxon p=0.506).
-No overall pairwise comparison was significant after Holm correction across
-the six comparisons. This does not establish equivalence. Compared with that
-native configuration, v2 used no retrieval-side large language model calls
-(versus one keyword call averaging 889 tokens), reranked fewer candidates, and
-had lower recorded initial-attempt latency. This comparison does not isolate
-how much of the latency difference came from the keyword call.
-
-### Per Category (triad mean)
-
-| Category | naive_ce | hybrid_ce | lightrag_hybrid_v2 | lightrag_ce |
-|----------|:---:|:---:|:---:|:---:|
-| cross_document (40) | 0.811 | 0.796 | **0.831** | 0.823 |
-| multi_hop (20) | **0.857** | 0.849 | 0.828 | 0.826 |
-| same_document (20) | 0.871 | 0.869 | 0.881 | **0.894** |
-| lookup (10) | 0.926 | 0.931 | **0.959** | 0.914 |
-| paraphrase (10) | 0.884 | 0.877 | 0.937 | **0.973** |
-
-See the [system report](reports/system_report.md) for the full write-up. The
-category results are exploratory and do not support a multi-hop advantage for v2.
-
-## Configuration
-
-Key settings in `config.py` (overridable via environment variables):
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `ANSWER_MODEL_NAME` | `openai/gpt-oss-20b` | Answer synthesis (Groq) |
-| `JUDGE_MODEL_NAME` | `openai/gpt-oss-120b` | TruLens judge (Groq) |
-| `EMBEDDING_MODEL_NAME` | `BAAI/bge-m3` | Dense embeddings |
-| `RERANKER_MODEL_NAME` | `BAAI/bge-reranker-v2-m3` | Cross-encoder |
-| `LH_POOL_CAP` | 28 | Pre-rerank cap for the three non-native methods |
-| `LH_TOPN` | 10 | Shared final context size |
-| `LH_SEED_K` | 10 | LightRAG-Hybrid RRF seed depth |
-| `LIGHTRAG_CHUNK_TOP_K` | 10 | Native LightRAG final budget |
-| `LIGHTRAG_LLM_MODEL` | `openai/gpt-oss-20b` | Native LightRAG keyword extraction |
-| `ANSWER_FALLBACK_MAX_TOKENS` | 8192 | Empty-answer fallback budget |
-| `EXTRACTION_LLM_MODEL` | `qwen/qwen3.8-27b` | Our own graph extraction (dormant) |
-
-## Models
-
-| Role | Model | Provider |
-|------|-------|----------|
-| Embedding | BAAI/bge-m3 (1024-d) | HuggingFace (local) |
-| Answer | openai/gpt-oss-20b | Groq |
-| Judge | openai/gpt-oss-120b | Groq |
-| Cross-encoder | BAAI/bge-reranker-v2-m3 | HuggingFace (local) |
-| Native LightRAG keyword extraction | openai/gpt-oss-20b | Groq |
-| Graph extraction (ours / LightRAG) | qwen/qwen3.8-27b | Groq |
+Corpus files, materialized indexes, and raw runs are local inputs, not part of
+Git. See the [experiment dataflow](experiments/iter2/dataflow.md) for the paths
+and the [experiment README](experiments/iter2/README.md) for the archive layout.

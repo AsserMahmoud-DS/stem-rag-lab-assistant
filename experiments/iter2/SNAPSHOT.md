@@ -2,8 +2,9 @@
 
 This snapshot documents the completed October 13, 2026 run
 `four_method_triad_rerun_20261013T142603Z`. It records the existing results;
-no experiment was rerun to prepare it. The intended submission tag is
-`iter2-paper`, on the verified merge into `iter2`.
+no experiment was rerun to prepare it. The verified merge into `iter2` is
+`66694772bf0ac8f9016eaa05ee87d32a319babab`; `iter2-paper` is the intended
+submission tag for that commit.
 
 ## Code that ran
 
@@ -45,10 +46,10 @@ that include ground-truth agreement as a fourth metric.
 
 ## Saved results and evidence
 
-The following files are relative to the local run directory
-`runs/four_method_triad_rerun_20261013T142603Z/`. The result SHA-256 values
-match the original manifest. The means can be verified directly from the saved
-scores without retrieval, generation, or judge calls.
+The filenames below are relative to the original local run directory
+`runs/four_method_triad_rerun_20261013T142603Z/`. The raw result hashes match
+the original manifest. The [derived export](results/per_question.csv) can be
+used to verify means without access to those private files or any model calls.
 
 | Result file | SHA-256 | Mean triad |
 |---|---|---:|
@@ -59,14 +60,14 @@ scores without retrieval, generation, or judge calls.
 
 | Provenance file | SHA-256 |
 |---|---|
-| `manifest.json` | `1fdc159c66a911de4e570b20611e70d05a7da0bcb06eb36975465c48ad510111` |
-| `run_eval.py` (archived launcher) | `0a19317fdae4be7af9ab09721709cf0740664f55cb0aaa9b954d3f5e8b39b196` |
-| `implementation.patch` | `10526e67a0836623bc5ad795f523c73dde1f2065d681f767ab67888580e75c92` |
+| [`manifest.json` (archived as `.json.txt`)](provenance/manifest.json.txt) | `1fdc159c66a911de4e570b20611e70d05a7da0bcb06eb36975465c48ad510111` |
+| [`run_eval.py` (archived launcher)](provenance/run_eval.py) | `0a19317fdae4be7af9ab09721709cf0740664f55cb0aaa9b954d3f5e8b39b196` |
+| [`implementation.patch`](provenance/implementation.patch) | `10526e67a0836623bc5ad795f523c73dde1f2065d681f767ab67888580e75c92` |
 
 The manifest records model and package versions, run settings, and hashes of
 protected inputs. Its `reports/system_report.md` checksum refers to the
 **pre-run** version under `archive_before_run/`; the tracked
-[final report](reports/system_report.md) has SHA-256
+[final report](system_report.md) has SHA-256
 `ea3cd94f4864a724cf56dad1509cb94bd89a24ba574908469203aa5ed2cf0927`.
 
 Git records the code, this inventory, and the final report, but not the raw

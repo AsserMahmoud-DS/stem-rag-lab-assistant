@@ -1,0 +1,111 @@
+diff --git a/src/stem_rag_lab_assistant/evaluation/aggregate.py b/src/stem_rag_lab_assistant/evaluation/aggregate.py
+index f370b8f..a484bfb 100644
+--- a/src/stem_rag_lab_assistant/evaluation/aggregate.py
++++ b/src/stem_rag_lab_assistant/evaluation/aggregate.py
+@@ -27,7 +27,6 @@ METRICS = (
+     "groundedness",
+     "answer_relevance",
+     "context_relevance",
+-    "ground_truth_agreement",
+ )
+ CATEGORIES = ("cross_document", "multi_hop", "same_document", "lookup", "paraphrase")
+ _LATENCY_EXCLUDE_QIDS = {"Q001"}
+diff --git a/src/stem_rag_lab_assistant/evaluation/fallback.py b/src/stem_rag_lab_assistant/evaluation/fallback.py
+index 50d8700..b1c88ae 100644
+--- a/src/stem_rag_lab_assistant/evaluation/fallback.py
++++ b/src/stem_rag_lab_assistant/evaluation/fallback.py
+@@ -195,7 +195,7 @@ def _save_results(method: str, data: dict[str, Any]) -> None:
+ 
+ 
+ def _rejudge(record: dict[str, Any], answer: str) -> None:
+-    """Re-run the 4 TruLens feedbacks for a rescued answer and update scores."""
++    """Rejudge a rescued answer, retaining GT only for historical four-metric records."""
+     from stem_rag_lab_assistant.evaluation.judge import (
+         judge_answer_relevance,
+         judge_context_relevance,
+@@ -206,12 +206,15 @@ def _rejudge(record: dict[str, Any], answer: str) -> None:
+     question = record["question"]
+     context = record.get("context", "")
+     golden = record.get("golden_answer", "")
+-    record["scores"] = {
++    include_gt = "ground_truth_agreement" in record.get("scores", {})
++    scores = {
+         "groundedness": judge_groundedness(context, answer),
+         "answer_relevance": judge_answer_relevance(question, answer),
+         "context_relevance": judge_context_relevance(question, context),
+-        "ground_truth_agreement": judge_ground_truth_agreement(answer, golden),
+     }
++    if include_gt:
++        scores["ground_truth_agreement"] = judge_ground_truth_agreement(answer, golden)
++    record["scores"] = scores
+ 
+ 
+ def apply_fallback(
+diff --git a/src/stem_rag_lab_assistant/evaluation/run_eval.py b/src/stem_rag_lab_assistant/evaluation/run_eval.py
+index e1d038a..7ac982b 100644
+--- a/src/stem_rag_lab_assistant/evaluation/run_eval.py
++++ b/src/stem_rag_lab_assistant/evaluation/run_eval.py
+@@ -27,7 +27,6 @@ from stem_rag_lab_assistant.hashing import dataset_hash
+ from stem_rag_lab_assistant.evaluation.judge import (
+     judge_answer_relevance,
+     judge_context_relevance,
+-    judge_ground_truth_agreement,
+     judge_groundedness,
+ )
+ from stem_rag_lab_assistant.evaluation.retry import (
+@@ -167,7 +166,6 @@ def _run_single_question(
+     groundedness = judge_groundedness(context, answer)
+     answer_rel = judge_answer_relevance(question, answer)
+     context_rel = judge_context_relevance(question, context)
+-    gt_agreement = judge_ground_truth_agreement(answer, golden_answer)
+     judge_latency = (time.perf_counter() - judge_t0) * 1000
+ 
+     retrieved_ids = [ch["chunk_id"] for ch in retrieved_chunks]
+@@ -217,7 +215,6 @@ def _run_single_question(
+             "groundedness": groundedness,
+             "answer_relevance": answer_rel,
+             "context_relevance": context_rel,
+-            "ground_truth_agreement": gt_agreement,
+         },
+         "latency_ms": _summarize_latency(
+             method_latency, judge_latency, len(retrieved_ids),
+@@ -322,15 +319,14 @@ def run_eval(
+ 
+             mean_score = sum(
+                 record["scores"][k]["score"]
+-                for k in ("groundedness", "answer_relevance", "context_relevance", "ground_truth_agreement")
+-            ) / 4.0
++                for k in ("groundedness", "answer_relevance", "context_relevance")
++            ) / 3.0
+ 
+             logger.info(
+-                "  → groundedness=%.2f answer_rel=%.2f context_rel=%.2f gt_agree=%.2f | mean=%.2f | latency=%dms",
++                "  → groundedness=%.2f answer_rel=%.2f context_rel=%.2f | mean=%.2f | latency=%dms",
+                 record["scores"]["groundedness"]["score"],
+                 record["scores"]["answer_relevance"]["score"],
+                 record["scores"]["context_relevance"]["score"],
+-                record["scores"]["ground_truth_agreement"]["score"],
+                 mean_score,
+                 record["latency_ms"]["total_latency_ms"],
+             )
+diff --git a/tests/test_run_eval_order.py b/tests/test_run_eval_order.py
+index 6d46848..3912c1d 100644
+--- a/tests/test_run_eval_order.py
++++ b/tests/test_run_eval_order.py
+@@ -18,7 +18,6 @@ METRICS = (
+     "groundedness",
+     "answer_relevance",
+     "context_relevance",
+-    "ground_truth_agreement",
+ )
+ 
+ DATASET = [
+@@ -30,7 +29,7 @@ DATASET = [
+ def _record(qid: str) -> dict[str, Any]:
+     return {
+         "question_id": qid,
+-        "scores": {k: {"score": 2.0} for k in METRICS},
++        "scores": {k: {"score": 0.5} for k in METRICS},
+         "latency_ms": {"total_latency_ms": 0},
+     }
+ 
