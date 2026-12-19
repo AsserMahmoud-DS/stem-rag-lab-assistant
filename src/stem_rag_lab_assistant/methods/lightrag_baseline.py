@@ -132,16 +132,11 @@ async def _llm_model_func(
     prompt: str,
     system_prompt: str | None = None,
     history_messages: list[dict[str, str]] | None = None,
+    *,
+    model_name: str | None = None,
     **kwargs: Any,
 ) -> str:
-    """Async Groq LLM binding for LightRAG (query-time keyword extraction).
-
-    Runs on ``lightrag_llm_model`` (gpt-oss-20b by default) rather than our
-    graph-extraction model: it serves LightRAG's dual-level hl/ll keyword
-    extraction for entity/relation search. Includes retry-with-backoff for
-    rate limits and transient network/5xx failures so they're absorbed before
-    LightRAG's pipeline sees them.
-    """
+    """Run a LightRAG completion, defaulting to the query-side keyword model."""
     import httpx
     from groq import (
         APIConnectionError,
@@ -179,10 +174,9 @@ async def _llm_model_func(
         create_kwargs["max_completion_tokens"] = kwargs["max_tokens"]
     # why: LightRAG leaves max_tokens=None (unbounded) — cap output from config.
     create_kwargs.setdefault("max_completion_tokens", _CFG.extraction_max_tokens)
-    # why: reasoning models spend/bill thinking tokens here. Keyword extraction
-    # is light, so ask for the cheapest setting each model accepts: gpt-oss
-    # only supports low/medium/high, qwen3 accepts "none".
-    model_name = _CFG.lightrag_llm_model
+    # gpt-oss accepts low/medium/high, while qwen3 also accepts "none".
+    if model_name is None:
+        model_name = _CFG.lightrag_llm_model
     create_kwargs.setdefault(
         "reasoning_effort",
         "low" if model_name.startswith("openai/gpt-oss") else "none",
@@ -243,6 +237,12 @@ async def _init_lightrag() -> LightRAG:
     rag = LightRAG(
         working_dir=str(_LIGHTRAG_WORKING_DIR),
         llm_model_func=_llm_model_func,
+        role_llm_configs={
+            "extract": {
+                "kwargs": {"model_name": _CFG.extraction_llm_model},
+                "metadata": {"binding": "groq", "model": _CFG.extraction_llm_model},
+            },
+        },
         embedding_func=_build_embedding_func(),
         # Fairness parity with the contribution: native LightRAG gets the SAME
         # cross-encoder (its default pipeline expects a rerank model).

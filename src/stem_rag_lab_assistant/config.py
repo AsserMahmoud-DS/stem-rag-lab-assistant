@@ -142,7 +142,7 @@ class RAGConfig:
     lh_max_graph_tokens: int = 14000
 
     # --- graph extraction (sweepable) ---
-    # One-shot entity/relation extraction from chunk text (our own prompts).
+    # Entity/relation extraction for both graph builders, with separate prompts.
     extraction_llm_model: str = "qwen/qwen3.8-27b"
     # Chunks extracted concurrently (bounded by Groq rate limits).
     extraction_max_concurrent: int = 2
@@ -157,10 +157,7 @@ class RAGConfig:
 
     # --- native LightRAG baseline LLM binding (query-time keyword extraction) ---
     # Serves LightRAG's dual-level (hl/ll) keyword extraction used to search
-    # entities/relations at query time. Kept separate from
-    # ``extraction_llm_model`` (our own graph.json extraction) so the
-    # baseline's runtime binding can change without altering our graph
-    # artifacts; inserts are dedup no-ops, so no re-extraction happens.
+    # entities/relations at query time, independently of the extraction role.
     lightrag_llm_model: str = "openai/gpt-oss-20b"
 
 
