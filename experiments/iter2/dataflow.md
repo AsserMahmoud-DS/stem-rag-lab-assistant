@@ -52,13 +52,9 @@ Cross-component links live in `docs/references.md`, not inline in code.
   `lightrag-hku` baseline. `lightrag_ce` queries it natively;
   `lightrag_hybrid_v2` reads the same persisted artifacts **read-only** via
   `index/lightrag_graph_store.py` (no `lightrag-hku` import).
-- **Graph-extraction model.** The persisted graph was extracted with
-  `qwen/qwen3.8-27b`. In the current code every LightRAG LLM call (insert-time
-  extraction *and* query-time keywords) runs on `lightrag_llm_model`
-  (default `gpt-oss-20b`); `extraction_llm_model` only drives our own
-  `graph.json`. A from-scratch rebuild therefore needs
-  `LIGHTRAG_LLM_MODEL=qwen/qwen3.8-27b` to use the same extraction model.
-  Use the frozen graph to reproduce the exact retrieval inputs.
+- **Graph-extraction model.** The persisted Iteration 2 graph was built with
+  `qwen/qwen3.8-27b`. Use the frozen graph to reproduce the exact retrieval
+  inputs; rebuilding with the same model does not guarantee the same graph.
 - Storage is local JSON + a persisted LlamaIndex-style vector store. No
   Postgres (pgvector is iter-4).
 - **Hybrid parsing backend:** `opendataloader-pdf-hybrid --port 5002
@@ -228,3 +224,19 @@ stem_rag_lab_assistant/
 `graph.json` (our own extraction) and the `hybrid_graph` / v1
 `lightrag_hybrid` / no-CE `naive` / `hybrid` code paths remain in the repo but
 are not part of the iter-2 evaluated set.
+
+## 6. Post-experiment fix: LightRAG model routing
+
+For new inserts, the native adapter uses LightRAG's `extract` role with
+`EXTRACTION_LLM_MODEL` (default `qwen/qwen3.8-27b`). Query-time keyword
+extraction still uses `LIGHTRAG_LLM_MODEL` (default `openai/gpt-oss-20b`).
+Previously the adapter used the keyword model for both. Changing the model
+does not rebuild an existing graph or re-extract its processed documents.
+
+**No impact on the reported Iteration 2 results.** The [archived launcher](provenance/run_eval.py)
+explicitly bypassed native startup insertion, so the incorrect insert-time
+binding was never used during that run. The native baseline and v2 both read
+the prebuilt graph. The [manifest](provenance/manifest.json.txt) records this
+and the graph/index hashes. Offline verification matched all 12 protected
+LightRAG storage files to the pre-run archive and manifest, and all four raw
+result files to their original hashes. No experiment was rerun.
