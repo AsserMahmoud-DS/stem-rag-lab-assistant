@@ -494,7 +494,7 @@ def test_v2_real_model_retrieval_smoke(monkeypatch: pytest.MonkeyPatch) -> None:
     """One fixed query with actual BGE, BM25, graph and CE; no answer/judge calls."""
     from stem_rag_lab_assistant import resources
 
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[3]
     protected = [root / "chunks.json", root / "dataset/questions_dataset/dataset.json", root / "images.json"]
     for directory in (root / "lightrag_data", root / "storage"):
         protected.extend(path for path in directory.rglob("*") if path.is_file())

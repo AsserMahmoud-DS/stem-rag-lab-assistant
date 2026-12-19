@@ -41,7 +41,7 @@ def test_native_insert_and_query_use_their_configured_models(tmp_path, monkeypat
     monkeypatch.setitem(sys.modules, "stem_rag_lab_assistant.index.reranker", SimpleNamespace(
         lightrag_rerank_func=rerank, reset_rerank_stats=lambda: None, last_rerank_doc_counts=list,
     ))
-    path = Path(__file__).resolve().parents[1] / "src/stem_rag_lab_assistant/methods/lightrag_baseline.py"
+    path = Path(__file__).resolve().parents[3] / "src/stem_rag_lab_assistant/methods/lightrag_baseline.py"
     spec = importlib.util.spec_from_file_location("test_lightrag_routing_adapter", path)
     assert spec is not None and spec.loader is not None
     adapter = importlib.util.module_from_spec(spec)

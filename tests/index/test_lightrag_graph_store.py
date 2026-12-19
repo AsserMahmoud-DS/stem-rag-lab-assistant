@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 # Ensure src is importable
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from stem_rag_lab_assistant.index.lightrag_graph_store import (
     LightRAGGraphStore,
@@ -109,14 +109,14 @@ def test_budget_parity():
 def test_no_lightrag_hku_import():
     """P5.7 — contribution path does not import lightrag-hku."""
     method_path = (
-        Path(__file__).resolve().parents[1]
+        Path(__file__).resolve().parents[2]
         / "src"
         / "stem_rag_lab_assistant"
         / "methods"
         / "lightrag_hybrid.py"
     )
     store_path = (
-        Path(__file__).resolve().parents[1]
+        Path(__file__).resolve().parents[2]
         / "src"
         / "stem_rag_lab_assistant"
         / "index"
@@ -135,7 +135,7 @@ def test_no_lightrag_hku_import():
 
 def test_same_config_constants():
     """P5.8 / S2 — budgets come from shared RAGConfig + shared resources."""
-    root = Path(__file__).resolve().parents[1] / "src" / "stem_rag_lab_assistant"
+    root = Path(__file__).resolve().parents[2] / "src" / "stem_rag_lab_assistant"
     method = (root / "methods" / "lightrag_hybrid.py").read_text()
     resources = (root / "resources.py").read_text()
 
@@ -160,7 +160,7 @@ def test_same_config_constants():
 def test_no_duplicated_resource_singletons():
     """S2 — methods must use resources.py, not their own singleton getters."""
     methods_dir = (
-        Path(__file__).resolve().parents[1]
+        Path(__file__).resolve().parents[2]
         / "src"
         / "stem_rag_lab_assistant"
         / "methods"
